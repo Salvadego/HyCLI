@@ -17,7 +17,10 @@ func init() {
 	ConfigEditCmd.Flags().StringVarP(&pass, "password", "p", "", "password")
 	ConfigEditCmd.Flags().StringVarP(&client, "client", "c", "", "client name")
 	ConfigEditCmd.RegisterFlagCompletionFunc("client", utils.ClientNameCompletion)
+	editOptions.register(ConfigEditCmd)
 }
+
+var editOptions clientOptions
 
 var ConfigEditCmd = &cobra.Command{
 	Use:   "edit",
@@ -67,7 +70,7 @@ var ConfigEditCmd = &cobra.Command{
 				user = c.User
 			}
 		}
-		if pass == "" {
+		if pass == "" && c.PasswordCmd == "" && !cmd.Flags().Changed("password-cmd") {
 			fmt.Print("Password [hidden, leave empty to keep current]: ")
 			input, _ := reader.ReadString('\n')
 			pass = strings.TrimSpace(input)
@@ -76,7 +79,18 @@ var ConfigEditCmd = &cobra.Command{
 			}
 		}
 
-		cfg.Clients[name] = config.ClientEntry{Address: address, User: user, Password: pass}
+		// Start from the existing entry so settings this command does not ask about
+		// (passwordCmd, timeout, skipTLSVerify) survive the edit.
+		c.Address = address
+		c.User = user
+		if pass != "" {
+			c.Password = pass
+		}
+		if err := editOptions.apply(cmd, &c); err != nil {
+			utils.Error("%s", err.Error())
+			return
+		}
+		cfg.Clients[name] = c
 		err = config.SaveConfig(cfg)
 		if err != nil {
 			utils.Error("failed to save config: %s", err.Error())

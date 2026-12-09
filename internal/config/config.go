@@ -15,10 +15,18 @@ type Config struct {
 	Clients       map[string]ClientEntry `yaml:"clients"`
 }
 
+// ClientEntry must list every key the hac library's profile package reads
+// (github.com/Salvadego/hac/hac/profile), or saving the config drops them.
 type ClientEntry struct {
 	Address  string `yaml:"address"`
 	User     string `yaml:"user"`
-	Password string `yaml:"password"`
+	Password string `yaml:"password,omitempty"`
+	// PasswordCmd runs through `sh -c`; its stdout is the password. Wins over Password.
+	PasswordCmd string `yaml:"passwordCmd,omitempty"`
+	// Timeout is a Go duration such as "5m".
+	Timeout string `yaml:"timeout,omitempty"`
+	// SkipTLSVerify defaults to true when absent.
+	SkipTLSVerify *bool `yaml:"skipTLSVerify,omitempty"`
 }
 
 func LoadConfig() (*Config, error) {
@@ -70,7 +78,8 @@ func SaveConfig(cfg *Config) error {
 		return fmt.Errorf("failed to marshal configuration: %w", err)
 	}
 
-	err = os.WriteFile(configPath, data, 0644)
+	// The file holds passwords: readable by the owner only.
+	err = os.WriteFile(configPath, data, 0o600)
 	if err != nil {
 		return fmt.Errorf("failed to write configuration file: %w", err)
 	}

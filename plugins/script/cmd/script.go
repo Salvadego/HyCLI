@@ -1,11 +1,13 @@
 package cmd
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
+	"regexp"
+	"strconv"
 	"strings"
+	"time"
 
 	"hycli-script/internal"
 	"hycli-script/utils"
@@ -45,6 +47,46 @@ func escapeForGroovyDoubleQuotedString(s string) string {
 	return b.String()
 }
 
+// argsParamKey carries the positional arguments inside the params payload.
+const argsParamKey = "__hycli_args"
+
+var positionalPattern = regexp.MustCompile(`\$(\d+)`)
+
+// splitScriptArgs separates -P key=value pairs from positional values.
+func splitScriptArgs(raw []string) (map[string]string, []string) {
+	named := map[string]string{}
+	positional := make([]string, 0, len(raw))
+	for _, arg := range raw {
+		key, value, isNamed := strings.Cut(arg, "=")
+		if isNamed {
+			named[key] = value
+		} else {
+			positional = append(positional, arg)
+		}
+	}
+	return named, positional
+}
+
+// substitutePositional replaces $1..$N in one pass: $10 is never read as $1
+// followed by 0, and a substituted value is never substituted again. Values are
+// escaped for Groovy double-quoted strings, where the placeholders usually sit.
+// Placeholders without a matching argument are left as they are.
+func substitutePositional(script string, positional []string) string {
+	return positionalPattern.ReplaceAllStringFunc(script, func(placeholder string) string {
+		index, err := strconv.Atoi(placeholder[1:])
+		if err != nil {
+			return placeholder
+		}
+		if index < 1 {
+			return placeholder
+		}
+		if index > len(positional) {
+			return placeholder
+		}
+		return escapeForGroovyDoubleQuotedString(positional[index-1])
+	})
+}
+
 var scriptCmd = &cobra.Command{
 	Use:   "run [SCRIPT]",
 	Short: "Execute a script",
@@ -75,58 +117,45 @@ var scriptCmd = &cobra.Command{
 			}
 		}
 
-		var header strings.Builder
-		header.WriteString("// --- Hycli-generated Header ---\n")
-		header.WriteString("def params = [:]\n")
-		header.WriteString("def args = []\n")
+		named, positional := splitScriptArgs(scriptArgs)
+		scriptContent = substitutePositional(scriptContent, positional)
 
-		positionalIdx := 1
-		for _, arg := range scriptArgs {
-			escaped := escapeForGroovyDoubleQuotedString(arg)
-
-			if strings.Contains(arg, "=") {
-				parts := strings.SplitN(escaped, "=", 2)
-				fmt.Fprintf(&header, "params['%s'] = \"%s\"\n", parts[0], parts[1])
-			} else {
-				fmt.Fprintf(&header, "args << \"%s\"\n", escaped)
-
-				placeholder := fmt.Sprintf("$%d", positionalIdx)
-				scriptContent = strings.ReplaceAll(scriptContent, placeholder, escaped)
-				positionalIdx++
-			}
+		// params and args reach the script through Base64-encoded JSON, so their
+		// values arrive exactly as given, whatever quotes or $ they contain.
+		payload := map[string]any{argsParamKey: positional}
+		for key, value := range named {
+			payload[key] = value
+		}
+		body := "def args = params.remove('" + argsParamKey + "') ?: []\n" + scriptContent
+		rendered, err := hac.RenderScript(body, payload)
+		if err != nil {
+			return err
 		}
 
-		scriptContent = header.String() + "\n" + scriptContent
-		// fmt.Println(scriptContent)
-
-		c := internal.New(baseURL, username, password, skipVerify)
-		ctx := context.Background()
-		if err := internal.Login(c, ctx); err != nil {
+		c, _, err := connect(cmd, 5*time.Minute)
+		if err != nil {
 			return err
 		}
 
 		if scriptType == "" {
 			scriptType = "groovy"
 		}
-		var stype hac.ScriptType
-		stype = hac.ScriptType(scriptType)
 
-		resp, err := c.Groovy.Execute(ctx, hac.GroovyRequest{
-			Script:     scriptContent,
+		resp, err := c.Groovy.Execute(cmd.Context(), hac.GroovyRequest{
+			Script:     rendered,
 			Commit:     scriptShouldCommit,
-			ScriptType: stype,
+			ScriptType: hac.ScriptType(scriptType),
 		})
 		if err != nil {
 			return err
 		}
 
-		pritnOutput(resp, internal.OutputFormat(scriptOut))
-
-		return nil
+		printOutput(resp, internal.OutputFormat(scriptOut))
+		return resp.Err()
 	},
 }
 
-func pritnOutput(resp *hac.GroovyResponse, format internal.OutputFormat) {
+func printOutput(resp *hac.GroovyResponse, format internal.OutputFormat) {
 	switch format {
 	case internal.OutputTable:
 		if resp.Output != "" {
@@ -135,8 +164,11 @@ func pritnOutput(resp *hac.GroovyResponse, format internal.OutputFormat) {
 		if resp.Result != "" {
 			fmt.Println(resp.Result)
 		}
-		if resp.Stacktrace != "" {
-			fmt.Println(resp.Stacktrace)
+		// The first stacktrace line becomes the returned error; only the rest
+		// is printed here, on stderr, so stdout carries just the script's output.
+		_, rest, _ := strings.Cut(strings.TrimSpace(resp.Stacktrace), "\n")
+		if rest = strings.TrimSpace(rest); rest != "" {
+			fmt.Fprintln(os.Stderr, rest)
 		}
 	case internal.OutputJSON:
 		b, err := json.MarshalIndent(resp, "", "  ")
