@@ -117,17 +117,12 @@ var scriptCmd = &cobra.Command{
 			}
 		}
 
+		if scriptType == "" {
+			scriptType = "groovy"
+		}
 		named, positional := splitScriptArgs(scriptArgs)
 		scriptContent = substitutePositional(scriptContent, positional)
-
-		// params and args reach the script through Base64-encoded JSON, so their
-		// values arrive exactly as given, whatever quotes or $ they contain.
-		payload := map[string]any{argsParamKey: positional}
-		for key, value := range named {
-			payload[key] = value
-		}
-		body := "def args = params.remove('" + argsParamKey + "') ?: []\n" + scriptContent
-		rendered, err := hac.RenderScript(body, payload)
+		rendered, err := renderScript(scriptType, scriptContent, named, positional)
 		if err != nil {
 			return err
 		}
@@ -135,10 +130,6 @@ var scriptCmd = &cobra.Command{
 		c, _, err := connect(cmd, 5*time.Minute)
 		if err != nil {
 			return err
-		}
-
-		if scriptType == "" {
-			scriptType = "groovy"
 		}
 
 		resp, err := c.Groovy.Execute(cmd.Context(), hac.GroovyRequest{
@@ -153,6 +144,33 @@ var scriptCmd = &cobra.Command{
 		printOutput(resp, internal.OutputFormat(scriptOut))
 		return resp.Err()
 	},
+}
+
+// bindingPrefix publishes params and args as script binding variables, not
+// locals: scripts written for HAC by hand check them with
+// binding.hasVariable('params'), which can't see a local `def`.
+const bindingPrefix = "binding.setVariable('params', params); " +
+	"args = params.remove('" + argsParamKey + "') ?: []\n"
+
+// renderScript adds the params header to Groovy scripts. Other languages get
+// the script as is: they have only $1-style substitution, so named params
+// (key=value) are refused rather than silently dropped.
+func renderScript(scriptType, script string, named map[string]string,
+	positional []string) (string, error) {
+	if scriptType != "groovy" {
+		if len(named) > 0 {
+			return "", fmt.Errorf("named parameters (-P key=value) only work with groovy; "+
+				"use $1, $2 in a %s script", scriptType)
+		}
+		return script, nil
+	}
+	// params and args reach the script through Base64-encoded JSON, so their
+	// values arrive exactly as given, whatever quotes or $ they contain.
+	payload := map[string]any{argsParamKey: positional}
+	for key, value := range named {
+		payload[key] = value
+	}
+	return hac.RenderScript(bindingPrefix+script, payload)
 }
 
 func printOutput(resp *hac.GroovyResponse, format internal.OutputFormat) {
