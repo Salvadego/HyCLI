@@ -141,6 +141,13 @@ list is in the appendix.
 
 ## 3. Phases
 
+Status (2026-12-09): phase 1 is done except the single module/binary; phase 2 is done
+(`prop`, `pk`, `log ls/files/tail`, `cron`, `type`, `template`, `impex validate`, the
+flex options) in HyCLI and hac.nvim, plus `install.sh`, `hycli install` and
+`hycli doctor`. Not done from phase 2: logger presets (`log preset save/apply`).
+`log tail` captures events in memory through a temporary Log4j2 appender, so it works on
+CCv2 (no log files there); file tailing stays behind `--file`.
+
 1. **Foundation:** one module and one binary; the library does session persistence, re-login,
    per-client config and the template runner; errors become exit codes; the install script and
    `doctor`. hac.nvim moves to the same `hac` version.

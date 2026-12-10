@@ -39,18 +39,24 @@ Meaning you can create your own commands and plugins.
 * FlexibleSearch execution (SQL and FS)
 * Impex import and export
 * Groovy / JavaScript / Beanshell script execution
+* Configuration properties: get, list, set, remove, diff between clients (`hycli prop`)
+* Type system browser (`hycli type`), cronjobs (`hycli cron`), PK decoder (`hycli pk`)
+* Loggers and server log tail with follow (`hycli log ls|files|tail`)
+* Bundled Groovy templates you can run or override (`hycli template`)
+* `hycli doctor` checks the setup; `hycli install` builds and updates plugins
 * Plugin discovery via `hycli-*` executables
 
 ## Binaries
 
-This repository contains three CLI tools:
+This repository contains `hycli` and four bundled plugins:
 
-| Tool     | Description                                        |
-| -------- | -------------------------------------------------- |
-| `hycli`  | Core CLI. Manages client configs and loads plugins |
-| `flex`   | FlexibleSearch client                              |
-| `impex`  | Impex import/export client                         |
-| `script` | Script execution client                            |
+| Tool     | Description                                                              |
+| -------- | ------------------------------------------------------------------------ |
+| `hycli`  | Core CLI: client configs, prop, type, cron, pk, template, doctor, install |
+| `flex`   | FlexibleSearch / SQL client                                              |
+| `impex`  | Impex import (batch), validate and export                                |
+| `log`    | Loggers, log levels, server log files and tail                           |
+| `script` | Script execution client                                                  |
 
 ## Quick Start
 
@@ -145,6 +151,60 @@ Choose script type:
 hycli script run --file my.js --type javascript
 ```
 
+## Platform
+
+```bash
+hycli prop get build.version                 # one key: the bare value
+hycli prop ls mail. --regex '.*port'         # list by prefix / regex
+hycli prop set my.flag true                  # runtime only: lost on restart
+hycli prop rm my.flag
+hycli prop diff Prod Stage --prefix solr.    # what differs between two clients
+
+hycli type ls Prod                           # types by prefix
+hycli type show Product -a price             # hierarchy, table, attributes
+
+hycli cron ls --status RUNNING
+hycli cron run myCronJob                     # starts it asynchronously
+hycli cron abort myCronJob
+hycli cron logs myCronJob -l 200             # newest log file (unzipped) or job logs
+
+hycli pk 8796093055008 --item                # type, cluster, creation; the item's attributes
+
+hycli log ls de.hybris                       # loggers and their level
+hycli log tail -f --level WARN               # follow the server log (any server, CCv2 too)
+hycli log tail -f --grep Exception -o json   # one JSON event per line
+hycli log capture start|status|stop          # the in-memory capture behind tail
+hycli log tail --file -n 200                 # a log file instead, where one exists
+hycli log files                              # *.log files on the server
+
+hycli template ls                            # bundled templates
+hycli template run type_info -p code=Product
+```
+
+### How `log tail` works
+
+HAC has no log endpoint, and CCv2 writes no log files, so `log tail` captures
+log events inside the server: the first call adds a temporary Log4j2 appender
+(`hycliCapture`) to the running JVM, with a ring buffer bounded by `--buffer`
+(8 Mi characters by default). Each poll returns the events after the last one
+seen. The appender switches itself off and drops its buffer after `--ttl`
+(15m) without reads, and the next request removes it; `hycli log capture stop`
+removes it at once.
+
+* It only sees events logged after it started: `hycli log capture start` ahead
+  of time collects some history.
+* It reads the node that answers. On a cluster each node keeps its own capture;
+  the host is printed, and switching nodes is handled (each has its own position).
+* On production clients (`production: true` in the config, or a name/address
+  containing prd, prod or -p1-) starting a capture needs `--yes`.
+* `--file` tails a file in the server's log directory instead (history, but only
+  on servers that write log files).
+
+Every list command takes `-o json`. These commands run small read-only Groovy
+templates (except `prop set/rm`, `cron run/abort`), so they need the scripting
+console. `hycli template show NAME` prints one; copy it to
+`~/.local/share/hycli/templates/NAME.groovy` to change it.
+
 ## Plugins
 
 Any executable named `hycli-*` becomes an extension command.
@@ -183,26 +243,35 @@ The file is auto-generated if missing.
 
 ### Requirements
 
-* Go 1.25+ (the `log` plugin needs 1.25.4)
+* Go 1.25+ and git (hycli builds from source)
 
-### Build and install
-
-Each plugin is its own Go module, so build them one by one. `hycli` loads
-plugins from `~/.local/share/hycli/plugins` first and only then from `$PATH`.
+### Install
 
 ```bash
-git clone https://github.com/Salvadego/hycli.git
-cd hycli
-
-go build -o "$(go env GOPATH)/bin/hycli" .
-
-mkdir -p ~/.local/share/hycli/plugins
-for p in flex impex log script; do
-  (cd plugins/$p && go build -o ~/.local/share/hycli/plugins/hycli-$p .)
-done
+curl -fsSL https://raw.githubusercontent.com/Salvadego/HyCLI/master/install.sh | sh
 ```
 
-Re-run the same commands to update.
+or, from a checkout, `./install.sh`. It builds `hycli` into `$(go env GOPATH)/bin`
+(`HYCLI_BIN_DIR` to change it), the plugins into `~/.local/share/hycli/plugins`
+(searched before `$PATH`), and runs `hycli doctor`.
+
+### Update, add or remove plugins
+
+```bash
+hycli install --all hycli            # update hycli and every bundled plugin
+hycli install flex log               # some plugins
+hycli install --ref v1.3.0 impex     # a branch or tag
+hycli install --source . --all       # from a local checkout
+hycli plugin ls                      # installed, shadowed and missing plugins
+hycli plugin uninstall log
+```
+
+### Check the setup
+
+```bash
+hycli doctor            # config, permissions, plugins, tools, login + script on the client
+hycli doctor --all      # check the connection to every client
+```
 
 ### Auto completion
 
@@ -224,8 +293,9 @@ Reload your shell to apply.
 ### Test connectivity
 
 ```bash
-hycli config add --client test --address https://localhost:9002/hac --user admin --password nimda
+hycli config add --client test --address https://localhost:9002 --user admin --password nimda
 hycli config select --client test
+hycli doctor
 hycli flex query "SELECT {pk} FROM {Product}" --max 5
 ```
 

@@ -2,6 +2,7 @@ package config
 
 import (
 	"HyCLI/internal/paths"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -27,7 +28,13 @@ type ClientEntry struct {
 	Timeout string `yaml:"timeout,omitempty"`
 	// SkipTLSVerify defaults to true when absent.
 	SkipTLSVerify *bool `yaml:"skipTLSVerify,omitempty"`
+	// Production marks the client as production; absent means guessed from the
+	// name and address (prd, prod, -p1-). Changes ask for confirmation there.
+	Production *bool `yaml:"production,omitempty"`
 }
+
+// ErrNotFound is wrapped by LoadConfig when the config file does not exist.
+var ErrNotFound = errors.New("no config file")
 
 func LoadConfig() (*Config, error) {
 	dirs, err := DefaultDirectories()
@@ -43,7 +50,8 @@ func LoadConfig() (*Config, error) {
 	data, err := os.ReadFile(configPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("configuration file not found at %s. Please create it.", configPath)
+			return nil, fmt.Errorf("configuration file not found at %s: %w", configPath,
+				ErrNotFound)
 		}
 		return nil, fmt.Errorf("failed to read configuration file: %w", err)
 	}
@@ -123,28 +131,28 @@ func ValidateConfig(cfg *Config) error {
 	return nil
 }
 
+// InitializeConfig loads the config, creating an empty one when the file does
+// not exist yet. Any other error (a YAML typo, a permission problem) is
+// returned as is, so a broken config is never overwritten.
 func InitializeConfig() (*Config, error) {
 	cfg, err := LoadConfig()
 	if err == nil {
-
-		err = ValidateConfig(cfg)
-		if err != nil {
+		if err := ValidateConfig(cfg); err != nil {
 			return nil, err
 		}
-
 		return cfg, nil
 	}
-
-	cfgPath, err := paths.GetConfigPath(cfg.DirSet)
-	if err != nil {
+	if !errors.Is(err, ErrNotFound) {
 		return nil, err
 	}
-
-	fmt.Printf("Configuration file not found. Creating a default config at %s...\n", cfgPath)
 
 	dirs, err := DefaultDirectories()
 	if err != nil {
 		return nil, fmt.Errorf("failed to get hycli directories %w", err)
+	}
+	cfgPath, err := paths.GetConfigPath(*dirs)
+	if err != nil {
+		return nil, err
 	}
 
 	defaultCfg := &Config{
@@ -152,11 +160,10 @@ func InitializeConfig() (*Config, error) {
 		Clients:       make(map[string]ClientEntry),
 		DirSet:        *dirs,
 	}
-
-	if saveErr := SaveConfig(defaultCfg); saveErr != nil {
-		return nil, fmt.Errorf("failed to save default config: %w", saveErr)
+	if err := SaveConfig(defaultCfg); err != nil {
+		return nil, fmt.Errorf("failed to save default config: %w", err)
 	}
-
-	fmt.Println("Default config created successfully.")
+	fmt.Fprintf(os.Stderr, "Created an empty config at %s; add a client with `hycli config add`.\n",
+		cfgPath)
 	return defaultCfg, nil
 }
