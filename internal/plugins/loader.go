@@ -84,53 +84,68 @@ func makePluginCmd(path string) *cobra.Command {
 	return cmd
 }
 
-func Discover() []*cobra.Command {
-	found := map[string]bool{}
-	var cmds []*cobra.Command
+// Candidate is a plugin executable found on disk.
+type Candidate struct {
+	Name string
+	Path string
+	// Active is false when an earlier directory already has a plugin of the
+	// same name: the plugin directory wins over $PATH, earlier $PATH entries
+	// over later ones.
+	Active bool
+}
+
+// Dir is where hycli installs plugins; it is searched before $PATH.
+func Dir() string {
+	return pluginDirs[0]
+}
+
+// Candidates lists every hycli-* executable in the plugin directory and on
+// $PATH, in lookup order.
+func Candidates() []Candidate {
+	seen := map[string]bool{}
+	var found []Candidate
+	add := func(path string) {
+		name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
+		name = strings.TrimPrefix(name, "hycli-")
+		if name == "" || !isExecutable(path) {
+			return
+		}
+		found = append(found, Candidate{Name: name, Path: path, Active: !seen[name]})
+		seen[name] = true
+	}
 
 	for _, dir := range pluginDirs {
 		entries, err := os.ReadDir(dir)
 		if err != nil {
 			continue
 		}
-		for _, f := range entries {
-			if f.IsDir() {
-				continue
+		for _, entry := range entries {
+			if !entry.IsDir() && strings.HasPrefix(entry.Name(), "hycli-") {
+				add(filepath.Join(dir, entry.Name()))
 			}
-			name := f.Name()
-			trim := strings.TrimSuffix(name, filepath.Ext(name))
-			trim = strings.TrimPrefix(trim, "hycli-")
-			if found[trim] {
-				continue
-			}
-			path := filepath.Join(dir, f.Name())
-
-			if !isExecutable(path) {
-				continue
-			}
-			found[trim] = true
-			cmds = append(cmds, makePluginCmd(path))
 		}
 	}
-
-	pathDirs := strings.SplitSeq(os.Getenv("PATH"), string(os.PathListSeparator))
-	for pd := range pathDirs {
-		matches, _ := filepath.Glob(filepath.Join(pd, "hycli-*"))
-		for _, m := range matches {
-			name := filepath.Base(m)
-			trim := strings.TrimSuffix(name, filepath.Ext(name))
-			trim = strings.TrimPrefix(trim, "hycli-")
-			if found[trim] {
-				continue
-			}
-			if !isExecutable(m) {
-				continue
-			}
-			found[trim] = true
-			cmds = append(cmds, makePluginCmd(m))
+	for dir := range strings.SplitSeq(os.Getenv("PATH"), string(os.PathListSeparator)) {
+		if dir == "" {
+			continue
+		}
+		matches, _ := filepath.Glob(filepath.Join(dir, "hycli-*"))
+		for _, match := range matches {
+			add(match)
 		}
 	}
+	return found
+}
 
+// Discover returns a command for each active plugin whose name is not taken
+// by one of reserved (the built-in commands).
+func Discover(reserved map[string]bool) []*cobra.Command {
+	var cmds []*cobra.Command
+	for _, candidate := range Candidates() {
+		if candidate.Active && !reserved[candidate.Name] {
+			cmds = append(cmds, makePluginCmd(candidate.Path))
+		}
+	}
 	return cmds
 }
 

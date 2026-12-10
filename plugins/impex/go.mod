@@ -3,7 +3,7 @@ module hycli-impex
 go 1.25.3
 
 require (
-	github.com/Salvadego/hac v1.2.0
+	github.com/Salvadego/hac v1.3.0
 	github.com/spf13/cobra v1.10.1
 )
 

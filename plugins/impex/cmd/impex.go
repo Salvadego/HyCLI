@@ -50,6 +50,17 @@ given. --dry-run validates each file instead of importing it.`,
 	RunE: runImport,
 }
 
+var validateCmd = &cobra.Command{
+	Use:   "validate [FILE|DIR|GLOB]...",
+	Short: "Validate impex files without importing them (same as import --dry-run)",
+	Example: `  hycli impex validate data.impex
+  hycli impex validate resources/impex/ --continue-on-error`,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		importOptions.dryRun = true
+		return runImport(cmd, args)
+	},
+}
+
 // fileResult is one row of the batch summary.
 type fileResult struct {
 	File     string  `json:"file"`
@@ -297,9 +308,19 @@ var exportCmd = &cobra.Command{
 }
 
 func init() {
-	rootCmd.AddCommand(importCmd, exportCmd)
+	rootCmd.AddCommand(importCmd, validateCmd, exportCmd)
 
-	flags := importCmd.Flags()
+	addImportFlags(importCmd, true)
+	addImportFlags(validateCmd, false)
+
+	exportCmd.Flags().StringVarP(&exportFile, "file", "f", "", "File containing Impex export script")
+	exportCmd.Flags().StringVarP(&exportOut, "output", "o", "export.zip", "Export ZIP file")
+}
+
+// addImportFlags registers the import options on cmd; import and validate share
+// them (and the variables behind them, as only one command runs per process).
+func addImportFlags(cmd *cobra.Command, withDryRun bool) {
+	flags := cmd.Flags()
 	flags.StringArrayVarP(&importOptions.files, "file", "f", nil,
 		"Impex or zip file (repeatable; positional arguments work too)")
 	flags.StringVarP(&importOptions.output, "output", "o", "table", "Summary format: table|json")
@@ -311,19 +332,18 @@ func init() {
 		"Allow beanshell/groovy in the impex")
 	flags.BoolVar(&importOptions.distributedMode, "distributed", false, "Distributed impex")
 	flags.BoolVar(&importOptions.sldEnabled, "sld", false, "Direct persistence (SLD)")
-	flags.BoolVar(&importOptions.dryRun, "dry-run", false, "Validate instead of importing")
+	if withDryRun {
+		flags.BoolVar(&importOptions.dryRun, "dry-run", false, "Validate instead of importing")
+	}
 	flags.BoolVar(&importOptions.continueOnError, "continue-on-error", false,
 		"Keep importing after a file fails")
 	flags.BoolVarP(&importOptions.recursive, "recursive", "r", false,
 		"Include sub-directories of directory arguments")
 	flags.DurationVar(&importOptions.timeout, "timeout", 2*time.Hour,
 		"Per-file request timeout")
-	importCmd.RegisterFlagCompletionFunc("output", utils.CompleteOutputFormat)
-	importCmd.RegisterFlagCompletionFunc("validation", func(*cobra.Command, []string, string) (
+	cmd.RegisterFlagCompletionFunc("output", utils.CompleteOutputFormat)
+	cmd.RegisterFlagCompletionFunc("validation", func(*cobra.Command, []string, string) (
 		[]string, cobra.ShellCompDirective) {
 		return []string{"strict", "relaxed"}, cobra.ShellCompDirectiveNoFileComp
 	})
-
-	exportCmd.Flags().StringVarP(&exportFile, "file", "f", "", "File containing Impex export script")
-	exportCmd.Flags().StringVarP(&exportOut, "output", "o", "export.zip", "Export ZIP file")
 }

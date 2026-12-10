@@ -5,16 +5,26 @@ import (
 	"HyCLI/internal/paths"
 	"HyCLI/internal/plugins"
 	"HyCLI/internal/utils"
+	"context"
 	"fmt"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/spf13/cobra"
 )
 
+// Version is set at build time: -ldflags "-X HyCLI/cmd.Version=v1.2.3".
+var Version = "dev"
+
 var rootCmd = &cobra.Command{
-	Use:   "hycli",
-	Short: "Hybris Administration Console CLI",
-	Long:  "hycli is a CLI for interacting with SAP Hybris HAC endpoints",
+	Use:     "hycli",
+	Version: Version,
+	Short:   "Hybris Administration Console CLI",
+	Long:    "hycli is a CLI for interacting with SAP Hybris HAC endpoints",
+	// Errors are printed once, by Execute; usage only on request (--help).
+	SilenceUsage:  true,
+	SilenceErrors: true,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 		cfg, err := config.InitializeConfig()
 		if err != nil {
@@ -35,6 +45,7 @@ var rootCmd = &cobra.Command{
 			activeClient = client
 		}
 
+		selectedClient = activeClient
 		if activeClient != "" {
 			clientCfg := cfg.Clients[activeClient]
 			_ = os.Setenv("HYCLI_CONFIG_HOME", dirs.Config)
@@ -53,15 +64,30 @@ var rootCmd = &cobra.Command{
 
 var client string
 
+// selectedClient is the client the command runs against: --client, or else the
+// config's defaultClient. Set by the root PersistentPreRunE.
+var selectedClient string
+
 func init() {
 	rootCmd.PersistentFlags().StringVarP(&client, "client", "c", "", "Name of the client to use")
 	rootCmd.RegisterFlagCompletionFunc("client", utils.ClientNameCompletion)
 
-	for _, p := range plugins.Discover() {
+	rootCmd.AddCommand(completionCmd)
+}
+
+// addPlugins adds the discovered plugins once every built-in command exists, so
+// a plugin cannot shadow a built-in command of the same name.
+func addPlugins() {
+	reserved := map[string]bool{"help": true}
+	for _, c := range rootCmd.Commands() {
+		reserved[c.Name()] = true
+		for _, alias := range c.Aliases {
+			reserved[alias] = true
+		}
+	}
+	for _, p := range plugins.Discover(reserved) {
 		rootCmd.AddCommand(p)
 	}
-
-	rootCmd.AddCommand(completionCmd)
 }
 
 var completionCmd = &cobra.Command{
@@ -82,8 +108,12 @@ var completionCmd = &cobra.Command{
 }
 
 func Execute() {
-	if err := rootCmd.Execute(); err != nil {
-		fmt.Println(err)
+	addPlugins()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := rootCmd.ExecuteContext(ctx)
+	stop()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Error:", err)
 		os.Exit(1)
 	}
 }
