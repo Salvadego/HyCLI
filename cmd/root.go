@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -109,11 +110,67 @@ var completionCmd = &cobra.Command{
 
 func Execute() {
 	addPlugins()
+	selected, args, err := takeLeadingClient(os.Args[1:])
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Error:", err)
+		os.Exit(1)
+	}
+	if selected != "" {
+		client = selected
+	}
+	rootCmd.SetArgs(args)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err := rootCmd.ExecuteContext(ctx)
+	err = rootCmd.ExecuteContext(ctx)
 	stop()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		os.Exit(1)
 	}
+}
+
+// takeLeadingClient removes -c/--client from the arguments before the command
+// name and returns its value. Plugin commands don't parse flags, so without
+// this `hycli -c ProdX script run ...` would hand "-c ProdX" to the plugin:
+// there -c means --commit, and the default client would be used instead.
+// Shell completion requests (__complete) are handled the same way.
+func takeLeadingClient(args []string) (string, []string, error) {
+	start := 0
+	if len(args) > 0 && strings.HasPrefix(args[0], "__complete") {
+		start = 1
+	}
+	out := append([]string{}, args[:start]...)
+	selected := ""
+	for i := start; i < len(args); i++ {
+		arg := args[i]
+		value, isClient := "", true
+		switch {
+		case arg == "-c" || arg == "--client":
+			if i+1 >= len(args) || (start == 1 && i+2 == len(args)) {
+				// "hycli -c" alone, or completing the client name: cobra handles it.
+				return "", args, nil
+			}
+			value = args[i+1]
+			i++
+		case strings.HasPrefix(arg, "--client="):
+			value = strings.TrimPrefix(arg, "--client=")
+		case strings.HasPrefix(arg, "-c") && !strings.HasPrefix(arg, "--"):
+			value = strings.TrimPrefix(strings.TrimPrefix(arg, "-c"), "=")
+		default:
+			isClient = false
+		}
+		if isClient {
+			if value == "" {
+				return "", nil, fmt.Errorf("--client needs a client name")
+			}
+			selected = value
+			continue
+		}
+		if strings.HasPrefix(arg, "-") {
+			out = append(out, arg) // another root flag (-v, --help): keep it
+			continue
+		}
+		// The command name: everything from here on belongs to it.
+		return selected, append(out, args[i:]...), nil
+	}
+	return selected, out, nil
 }

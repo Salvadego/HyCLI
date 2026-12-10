@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/Salvadego/hac/hac"
@@ -90,5 +91,32 @@ func TestTemplateDescription(t *testing.T) {
 	}
 	if got := templateDescription("mine", "return 1\n"); got != "return 1" {
 		t.Errorf("a template without a header shows its first line, got %q", got)
+	}
+}
+
+func TestTakeLeadingClient(t *testing.T) {
+	cases := []struct {
+		in       []string
+		selected string
+		out      []string
+	}{
+		{[]string{"-c", "Prd", "script", "run", "-c", "x"}, "Prd", []string{"script", "run", "-c", "x"}},
+		{[]string{"--client", "Prd", "flex", "query", "q"}, "Prd", []string{"flex", "query", "q"}},
+		{[]string{"--client=Prd", "flex"}, "Prd", []string{"flex"}},
+		{[]string{"-cPrd", "flex"}, "Prd", []string{"flex"}},
+		{[]string{"flex", "query", "-c"}, "", []string{"flex", "query", "-c"}},
+		{[]string{"-v"}, "", []string{"-v"}},
+		{[]string{"__complete", "-c", "Prd", "flex", ""}, "Prd", []string{"__complete", "flex", ""}},
+		{[]string{"__complete", "-c", ""}, "", []string{"__complete", "-c", ""}},
+		{[]string{"-c"}, "", []string{"-c"}},
+	}
+	for _, tc := range cases {
+		selected, out, err := takeLeadingClient(tc.in)
+		if err != nil || selected != tc.selected || strings.Join(out, " ") != strings.Join(tc.out, " ") {
+			t.Errorf("%q: got %q %q %v, want %q %q", tc.in, selected, out, err, tc.selected, tc.out)
+		}
+	}
+	if _, _, err := takeLeadingClient([]string{"--client=", "flex"}); err == nil {
+		t.Error("an empty --client= must be an error")
 	}
 }

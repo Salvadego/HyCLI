@@ -1,6 +1,9 @@
 package cmd
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestSubstitutePositionalDoesNotSplitMultiDigitPlaceholders(t *testing.T) {
 	positional := []string{"one", "two", "3", "4", "5", "6", "7", "8", "9", "ten"}
@@ -29,5 +32,20 @@ func TestSplitScriptArgs(t *testing.T) {
 	}
 	if len(positional) != 1 || positional[0] != "plain" {
 		t.Fatalf("positional = %v", positional)
+	}
+}
+
+func TestRenderScriptOnlyAddsTheHeaderToGroovy(t *testing.T) {
+	groovy, err := renderScript("groovy", "println params.x", map[string]string{"x": "1"}, nil)
+	if err != nil || !strings.Contains(groovy, "binding.setVariable('params', params)") ||
+		!strings.HasSuffix(groovy, "println params.x") {
+		t.Fatalf("groovy: %v\n%s", err, groovy)
+	}
+	js, err := renderScript("javascript", "print('a')", nil, []string{"a"})
+	if err != nil || js != "print('a')" {
+		t.Fatalf("javascript must be sent unchanged: %v %q", err, js)
+	}
+	if _, err := renderScript("beanshell", "x", map[string]string{"k": "v"}, nil); err == nil {
+		t.Fatal("named params on beanshell must be refused")
 	}
 }
