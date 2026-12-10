@@ -183,32 +183,26 @@ The file is auto-generated if missing.
 
 ### Requirements
 
-* Go 1.21+
-* Optional: external plugins (named `hycli-*`)
+* Go 1.25+ (the `log` plugin needs 1.25.4)
 
-### Build
+### Build and install
 
-Clone the repository:
+Each plugin is its own Go module, so build them one by one. `hycli` loads
+plugins from `~/.local/share/hycli/plugins` first and only then from `$PATH`.
 
 ```bash
 git clone https://github.com/Salvadego/hycli.git
 cd hycli
+
+go build -o "$(go env GOPATH)/bin/hycli" .
+
+mkdir -p ~/.local/share/hycli/plugins
+for p in flex impex log script; do
+  (cd plugins/$p && go build -o ~/.local/share/hycli/plugins/hycli-$p .)
+done
 ```
 
-Build binaries:
-
-```bash
-go build -o hycli main.go
-go build -o hycli-flex plugins/flex/main.go
-go build -o hycli-impex plugins/impex/main.go
-go build -o hycli-script plugins/script/main.go
-```
-
-Place them into PATH:
-
-```bash
-mv hycli hycli-flex hycli-impex hycli-script $GOPATH/bin
-```
+Re-run the same commands to update.
 
 ### Auto completion
 

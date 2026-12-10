@@ -1,9 +1,7 @@
 package cmd
 
 import (
-	"context"
 	"fmt"
-	"hycli-log/internal"
 	"hycli-log/utils"
 	"strings"
 
@@ -33,26 +31,22 @@ var changeLogCmd = &cobra.Command{
 func RunChangeLogCmd(cmd *cobra.Command, args []string) error {
 
 	if len(args) == 0 {
-		fmt.Println("Logger name is requeried")
-		return cmd.Help()
+		return fmt.Errorf("a logger name is required")
 	}
 
 	if logLevel == "" {
-		fmt.Println("Log level is requeried")
-		return cmd.Help()
+		return fmt.Errorf("--level is required")
 	}
 
 	loggerName = args[0]
 
-	c := internal.New(baseURL, username, password, skipVerify)
-	ctx := context.Background()
-
-	if err := internal.Login(c, ctx); err != nil {
+	c, _, err := connect(cmd, 0)
+	if err != nil {
 		return err
 	}
 
 	level := hac.LogLevelName(logLevel)
-	resp, err := c.Log.ChangeLogLevel(ctx, loggerName, level)
+	resp, err := c.Log.ChangeLogLevel(cmd.Context(), loggerName, level)
 	if err != nil {
 		return err
 	}
@@ -71,14 +65,12 @@ func CompleteLoggers(
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
 
-	ctx := context.Background()
-
-	c := internal.New(baseURL, username, password, skipVerify)
-	if err := internal.Login(c, ctx); err != nil {
+	c, _, err := connect(cmd, 0)
+	if err != nil {
 		return nil, cobra.ShellCompDirectiveNoFileComp
 	}
 
-	loggersResp, err := c.Log.GetCurrentLoggers(ctx)
+	loggersResp, err := c.Log.GetCurrentLoggers(cmd.Context())
 
 	if err != nil {
 		return nil, cobra.ShellCompDirectiveNoFileComp

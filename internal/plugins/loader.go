@@ -35,10 +35,14 @@ func makePluginCmd(path string) *cobra.Command {
 			execCmd.Stdout = os.Stdout
 			execCmd.Stderr = os.Stderr
 
-			if err := execCmd.Run(); err != nil {
-				return err
+			err := execCmd.Run()
+			// The plugin has already reported its own error on stderr: exit with
+			// its code instead of letting cobra print "exit status N" on top.
+			var exitErr *exec.ExitError
+			if errors.As(err, &exitErr) {
+				os.Exit(exitErr.ExitCode())
 			}
-			return nil
+			return err
 		},
 	}
 
